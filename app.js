@@ -1175,6 +1175,60 @@ function renderHistoricalTable() {
     });
 }
 
+function escapeArticleHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;',
+    })[character]);
+}
+
+function resolveArticleImage(article) {
+    const configuredImage = typeof article?.image === 'string' ? article.image.trim() : '';
+    if (configuredImage) {
+        if (
+            configuredImage.startsWith('http://')
+            || configuredImage.startsWith('https://')
+            || configuredImage.startsWith('/')
+            || configuredImage.startsWith('./')
+            || configuredImage.startsWith('data:image/')
+        ) {
+            return configuredImage;
+        }
+    }
+
+    if (typeof article?.content === 'string') {
+        const contentElement = document.createElement('div');
+        contentElement.innerHTML = article.content;
+        const embeddedImage = contentElement.querySelector('img[src]');
+        const embeddedSource = embeddedImage?.getAttribute('src')?.trim();
+        if (embeddedSource) {
+            try {
+                const url = new URL(embeddedSource, window.location.origin);
+                if (['http:', 'https:', 'data:'].includes(url.protocol)) return url.href;
+            } catch {
+                // Ignore invalid embedded image URLs.
+            }
+        }
+    }
+
+    return `${window.location.origin}/icon.png`;
+}
+
+function formatArticleDate(timestamp) {
+    if (!timestamp) return '';
+    const numericTimestamp = Number(timestamp);
+    const date = new Date(numericTimestamp < 100000000000 ? numericTimestamp * 1000 : numericTimestamp);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('ar-EG', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+    }).format(date);
+}
+
 function renderArticles(data, { renderFullList = false, notifyNewArticles = false } = {}) {
     if (!data) {
         if (notifyNewArticles && domElements.notificationsList) {
@@ -1199,16 +1253,24 @@ function renderArticles(data, { renderFullList = false, notifyNewArticles = fals
         }
     }
 
-    const articleHTML = (id, art) => `
-        <div class="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden hover:border-cyan-500/50 transition-all cursor-pointer group" onclick="openArticleModal('${id}')">
+    const articleHTML = (id, art) => {
+        const safeId = escapeArticleHTML(id);
+        const safeTitle = escapeArticleHTML(art.title);
+        const safeSummary = escapeArticleHTML(art.summary || 'اقرأ المزيد حول هذا الموضوع...');
+        const image = resolveArticleImage(art);
+        const safeImage = escapeArticleHTML(image);
+
+        return `
+        <div class="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden hover:border-cyan-500/50 transition-all cursor-pointer group" onclick="openArticleModal('${safeId}')">
             <div class="relative overflow-hidden h-48">
-                <img src="${art.image}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" alt="${art.title}" width="600" height="300" loading="lazy">
+                <img src="${safeImage}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" alt="${safeTitle}" width="600" height="300" loading="lazy" onerror="this.onerror=null;this.src='/icon.png'">
             </div>
             <div class="p-6">
-                <h3 class="text-xl font-bold mb-2 text-slate-100">${art.title}</h3>
-                <p class="text-slate-400 text-sm line-clamp-2">${art.summary || 'اقرأ المزيد حول هذا الموضوع...'}</p>
+                <h3 class="text-xl font-bold mb-2 text-slate-100">${safeTitle}</h3>
+                <p class="text-slate-400 text-sm line-clamp-2">${safeSummary}</p>
             </div>
         </div>`;
+    };
 
     if (renderFullList) {
         const fullList = document.getElementById('articlesList');
@@ -2307,6 +2369,14 @@ window.openArticleModal = (id) => {
     const art = allArticlesData[id];
     if (art) {
         domElements.articleModalTitle.textContent = art.title;
+        const articleImage = resolveArticleImage(art);
+        domElements.articleModalImage.src = articleImage;
+        domElements.articleModalImage.alt = art.title || 'صورة المقال';
+        domElements.articleModalImage.onerror = () => {
+            domElements.articleModalImage.onerror = null;
+            domElements.articleModalImage.src = `${window.location.origin}/icon.png`;
+        };
+        domElements.articleModalDate.textContent = formatArticleDate(art.timestamp);
         domElements.articleModalContent.innerHTML = art.content;
         renderArticlePromotion(art.promotion);
         domElements.articleModal.classList.remove('hidden');
