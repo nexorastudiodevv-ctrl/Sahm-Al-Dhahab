@@ -414,6 +414,7 @@ let exchangeRates = JSON.parse(localStorage.getItem('last_rates')) || {
     "BHD": 0.37, "OMR": 0.38, "JOD": 0.71, "AUD": 1.50, "CHF": 0.91,
     "CNY": 7.24, "TRY": 32.50
 };
+let currencyListDisplayCurrency = localStorage.getItem('currency_list_display_currency') === 'USD' ? 'USD' : 'EGP';
 
 const readStoredMarketPrice = (key) => {
     const price = Number(localStorage.getItem(key));
@@ -577,6 +578,27 @@ function renderCurrencies() {
     const locale = currentLang === 'ar' ? 'ar' : 'en';
     const currencyNames = new Intl.DisplayNames([locale], { type: 'currency' });
     const countryNames = new Intl.DisplayNames([locale], { type: 'region' });
+    const quoteRate = Number(exchangeRates[currencyListDisplayCurrency]);
+    const currencyQuoteLabel = document.getElementById('currencyQuoteLabel');
+    const currencyQuoteToggle = document.getElementById('currencyQuoteToggle');
+    const quoteName = currentLang === 'ar'
+        ? (currencyListDisplayCurrency === 'EGP' ? 'الجنيه المصري' : 'الدولار')
+        : (currencyListDisplayCurrency === 'EGP' ? 'Egyptian pounds' : 'US dollars');
+
+    if (currencyQuoteLabel) {
+        currencyQuoteLabel.textContent = currentLang === 'ar'
+            ? `قيمة كل وحدة من العملة بـ ${quoteName}`
+            : `Value of 1 currency unit in ${quoteName}`;
+    }
+    if (currencyQuoteToggle) {
+        currencyQuoteToggle.textContent = currentLang === 'ar'
+            ? (currencyListDisplayCurrency === 'EGP' ? 'عرض بالدولار' : 'عرض بالجنيه')
+            : (currencyListDisplayCurrency === 'EGP' ? 'Show in USD' : 'Show in EGP');
+        currencyQuoteToggle.setAttribute('aria-label', currentLang === 'ar'
+            ? `عرض قيمة العملات بـ ${currencyListDisplayCurrency === 'EGP' ? 'الدولار' : 'الجنيه المصري'}`
+            : `Show currency values in ${currencyListDisplayCurrency === 'EGP' ? 'US dollars' : 'Egyptian pounds'}`);
+        currencyQuoteToggle.setAttribute('aria-pressed', String(currencyListDisplayCurrency === 'USD'));
+    }
 
     const favorites = JSON.parse(localStorage.getItem('favoriteCurrencies')) || [];
 
@@ -597,9 +619,22 @@ function renderCurrencies() {
         return matchesSearch && !isMetal;
     });
 
+    const numberFormatter = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+    const smallRateFormatter = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 6
+    });
+
     domElements.currencyList.innerHTML = filteredRates.map(([code, rate]) => {
         const flagUrl = getSafeFlagUrl(code);
         const isFavorite = favorites.includes(code);
+        const currencyRate = Number(rate);
+        const displayedRate = Number.isFinite(quoteRate) && quoteRate > 0 && Number.isFinite(currencyRate) && currencyRate > 0
+            ? quoteRate / currencyRate
+            : null;
         const starIconClass = isFavorite ? 'fa-solid fa-star text-yellow-400' : 'fa-regular fa-star text-slate-500 group-hover:text-yellow-400';
         const favoriteButtonLabel = currentLang === 'ar'
             ? (isFavorite ? `إزالة ${code} من المفضلة` : `إضافة ${code} إلى المفضلة`)
@@ -624,7 +659,7 @@ function renderCurrencies() {
                     <button class="text-lg p-1 focus:outline-none" aria-label="${favoriteButtonLabel}" aria-pressed="${isFavorite}" onclick="toggleFavoriteCurrency('${code}')">
                         <i class="${starIconClass}" aria-hidden="true"></i>
                     </button>
-                    <div class="text-sm font-mono font-bold text-cyan-400 group-hover:scale-105 transition-transform">${rate.toFixed(2)}</div>
+                    <div class="text-sm font-mono font-bold text-cyan-400 group-hover:scale-105 transition-transform">${displayedRate === null ? '—' : (displayedRate < 0.01 ? smallRateFormatter : numberFormatter).format(displayedRate)}</div>
                 </div>
             </div>
         `;
@@ -1969,6 +2004,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // تهيئة التبويبات
     document.querySelectorAll('.market-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => switchMarketTab(btn.dataset.marketTab));
+    });
+
+    document.getElementById('currencyQuoteToggle')?.addEventListener('click', () => {
+        currencyListDisplayCurrency = currencyListDisplayCurrency === 'EGP' ? 'USD' : 'EGP';
+        localStorage.setItem('currency_list_display_currency', currencyListDisplayCurrency);
+        renderCurrencies();
     });
 
     // تسجيل الـ Service Worker وطلب إذن الإشعارات
