@@ -82,6 +82,7 @@ export default async function handler(req, res) {
     const db = getDatabase();
 
     const marketRef = ref(db, "market_prices");
+    const apiSettingsRef = ref(db, "api_settings");
 
     // 1) Read last data from Firebase
     let firebaseData = null;
@@ -101,8 +102,18 @@ export default async function handler(req, res) {
     // Helper: also refresh rates (cheap/free) every time endpoint is hit.
     // (Does not affect GoldAPI request count.)
     let rates = { ...fallback.rates };
+    let apiSettings = {};
     try {
-      const currencyUrl = `https://open.er-api.com/v6/latest/USD`;
+      const settingsSnap = await get(apiSettingsRef);
+      apiSettings = settingsSnap?.val() || {};
+    } catch {
+      apiSettings = {};
+    }
+    try {
+      const currencyApiKey = apiSettings.currencyApiKey || "";
+      const currencyUrl = currencyApiKey
+        ? `https://v6.exchangerate-api.com/v6/${encodeURIComponent(currencyApiKey)}/latest/USD`
+        : `https://open.er-api.com/v6/latest/USD`;
       const currencyRes = await fetch(currencyUrl);
       if (currencyRes.ok) {
         const currData = await currencyRes.json();
@@ -133,7 +144,7 @@ export default async function handler(req, res) {
     let goldOzUsd = goldOzUsdFromFirebase;
 
     try {
-      const GOLD_API_KEY = process.env.GOLD_API_KEY;
+      const GOLD_API_KEY = apiSettings.goldApiKey || process.env.GOLD_API_KEY;
       if (!GOLD_API_KEY) throw new Error("Missing GOLD_API_KEY");
 
       // GoldAPI.io endpoint shape varies by plan/version.

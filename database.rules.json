@@ -1,5 +1,14 @@
 {
   "rules": {
+    "api_settings": {
+      ".read": "auth != null && auth.token.email === 'alfaydahmd02@gmail.com' && auth.token.email_verified === true",
+      ".write": "auth != null && auth.token.email === 'alfaydahmd02@gmail.com' && auth.token.email_verified === true",
+      "goldApiKey": { ".validate": "newData.isString()" },
+      "currencyApiKey": { ".validate": "newData.isString()" },
+      "goldApiEnabled": { ".validate": "newData.isBoolean()" },
+      "currencyApiEnabled": { ".validate": "newData.isBoolean()" },
+      "updatedAt": { ".validate": "newData.isNumber()" }
+    },
     "market_prices": {
       ".read": true,
       ".write": "auth != null && auth.token.email === 'alfaydahmd02@gmail.com' && auth.token.email_verified === true",

@@ -66,6 +66,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
     // تجاهل الطلبات التي ليست من نوع GET (مثل رفع الصور عبر POST) لأن التخزين المؤقت لا يدعمها
     if (e.request.method !== 'GET' || e.request.url.includes('firebaseio.com')) return;
+    if (e.request.url.includes('cloudfunctions.net')) return;
 
     const requestUrl = new URL(e.request.url);
     // أسعار السوق يجب أن تأتي من المصدر مباشرة، لا من ذاكرة PWA قديمة.

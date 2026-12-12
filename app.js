@@ -56,7 +56,8 @@ const NINJA_API_KEY = 'inmE8YUxP8omD7Ln9aA4xv1JaL3EVB47MJ3yQKyi';
 
 // إعدادات الروابط الخارجية (APIs) لسهولة التحديث والصيانة
 const EXTERNAL_APIS = {
-    CURRENCY: 'https://open.er-api.com/v6/latest/USD',
+    CURRENCY: 'https://us-central1-goldhub-1fdb1.cloudfunctions.net/getCurrencyRates',
+    CURRENCY_FALLBACK: 'https://open.er-api.com/v6/latest/USD',
     PROXY_BASE: 'https://api.allorigins.win/raw?url=',
     NINJA_COMMODITY: 'https://api.api-ninjas.com/v1/commodityprice?name=',
     IRON: null // تم تعطيل الرابط القديم (404). يرجى إدخال رابط JSON جديد هنا لاحقاً.
@@ -795,11 +796,25 @@ async function fetchApiPrices() {
         let apiGoldPrice = null;
         let apiGoldUpdatedAt = 0;
         let hasNewApiGoldPrice = false;
+        let hasGoldApiPrice = false;
 
         // إضافة timestamp لمنع الكاش من البروكسي
         const ts = Date.now();
 
-        apiRequests.push(fetch(`${EXTERNAL_APIS.CURRENCY}?ts=${ts}`, { cache: 'no-store' }).catch(err => {
+        apiRequests.push((async () => {
+            try {
+                const response = await fetch(`${EXTERNAL_APIS.CURRENCY}?ts=${ts}`, { cache: 'no-store' });
+                if (!response.ok) throw new Error(`خادم الأسعار أعاد الحالة ${response.status}`);
+                return response;
+            } catch (functionError) {
+                addApiLog("⚠️ خادم مفاتيح الأسعار غير متاح؛ جارٍ استخدام مصدر العملات المجاني.");
+                const response = await fetch(`${EXTERNAL_APIS.CURRENCY_FALLBACK}?ts=${ts}`, { cache: 'no-store' });
+                if (!response.ok) {
+                    throw new Error(`تعذّر جلب العملات من المصدر الاحتياطي (${response.status}): ${functionError.message}`);
+                }
+                return response;
+            }
+        })().catch(err => {
             console.error("❌ فشل جلب العملات:", err);
             addApiLog(`❌ فشل جلب العملات: ${err.message || 'خطأ غير معروف'}`);
             return { status: 'rejected', reason: err };
@@ -886,8 +901,27 @@ async function fetchApiPrices() {
         if (currRes && currRes.status === 'fulfilled' && currRes.value.ok) {
             const currData = await currRes.value.json();
             if (currData?.rates) {
+                if (currData.warning) {
+                    addApiLog(`⚠️ تعذّر استخدام FastForex: ${currData.warning}. تم استخدام المصدر المجاني الاحتياطي.`);
+                } else if (currData.source === 'fastforex') {
+                    addApiLog('✅ تم تحديث أسعار العملات من FastForex.');
+                }
                 // تحديث كائن الأسعار بجميع العملات التي يوفرها الـ API
                 exchangeRates = { ...exchangeRates, ...currData.rates };
+
+                if (
+                    Number.isFinite(Number(currData.goldOzUsd)) &&
+                    Number(currData.goldOzUsd) > 0 &&
+                    Number.isFinite(Number(currData.goldUpdatedAt)) &&
+                    Number(currData.goldUpdatedAt) > 0
+                ) {
+                    apiGoldPrice = Number(currData.goldOzUsd);
+                    apiGoldUpdatedAt = Number(currData.goldUpdatedAt);
+                    hasGoldApiPrice = true;
+                    addApiLog('✅ تم تحديث سعر الذهب من GoldAPI.io.');
+                } else if (currData.goldWarning) {
+                    addApiLog(`⚠️ تعذّر استخدام GoldAPI.io: ${currData.goldWarning}. يستمر الموقع بالمصدر الاحتياطي.`);
+                }
 
                 // التأكد من وجود الدولار كقاعدة
                 exchangeRates["USD"] = 1;
@@ -905,6 +939,7 @@ async function fetchApiPrices() {
                     ? 1 / Number(currData.rates.XAU)
                     : 0;
                 if (
+                    !hasGoldApiPrice &&
                     fallbackGoldPrice > 0 &&
                     Number.isFinite(currencyUpdatedAt) &&
                     currencyUpdatedAt > apiGoldUpdatedAt
@@ -930,7 +965,16 @@ async function fetchApiPrices() {
         } else if (currRes && currRes.status === 'rejected') {
             // Error already logged in the catch block of the fetch call
         } else {
-            addApiLog("⚠️ فشل جلب العملات (استجابة غير صالحة).");
+            let message = "استجابة غير صالحة.";
+            if (currRes?.status === 'fulfilled') {
+                try {
+                    const errorData = await currRes.value.json();
+                    if (errorData?.error) message = errorData.error;
+                } catch {
+                    // Keep the generic message when the endpoint response is not JSON.
+                }
+            }
+            addApiLog(`⚠️ فشل جلب العملات: ${message}`);
         }
 
         // معالجة بيانات الحديد من المصدر المجاني
@@ -959,13 +1003,19 @@ async function fetchApiPrices() {
 addApiLog("⚠️ أسعار الحديد تستخدم البيانات المحلية (رابط API غير متاح أو استجابة غير صالحة).");
         }
 
-        if (apiGoldPrice !== null && apiGoldUpdatedAt > apiLastUpdate) {
+        if (hasGoldApiPrice && apiGoldPrice !== null && apiGoldUpdatedAt > manualLastUpdate) {
+            apiLastUpdate = Math.max(apiLastUpdate, apiGoldUpdatedAt);
+            latestApiGoldPrice = apiGoldPrice;
+            hasNewApiGoldPrice = true;
+        } else if (!hasGoldApiPrice && apiGoldPrice !== null && apiGoldUpdatedAt > apiLastUpdate) {
             apiLastUpdate = apiGoldUpdatedAt;
             latestApiGoldPrice = apiGoldPrice;
             hasNewApiGoldPrice = true;
         }
 
-        if (hasNewApiGoldPrice && isApiPriceNewer(apiLastUpdate, manualLastUpdate)) {
+        if (hasGoldApiPrice && hasNewApiGoldPrice) {
+            applyApiGoldPrice(latestApiGoldPrice);
+        } else if (hasNewApiGoldPrice && isApiPriceNewer(apiLastUpdate, manualLastUpdate)) {
             applyApiGoldPrice(latestApiGoldPrice);
         }
 
